@@ -13,7 +13,7 @@ const {
   importFromUploads,
 } = require("../controllers/videoController");
 const { protect } = require("../middleware/authMiddleware");
-const upload = require("../config/multer");
+const upload = require("../middleware/upload");
 
 // ✅ Specific routes MUST come before /:id
 router.get("/", protect, getVideos);
