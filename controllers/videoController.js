@@ -205,8 +205,19 @@ const uploadVideo = async (req, res) => {
 
     if (moderation.blocked) {
       try {
-        if (req.files.video) fs.unlinkSync(req.files.video[0].path);
-        if (req.files.thumbnail) fs.unlinkSync(req.files.thumbnail[0].path);
+        const cloudinary = require("../config/cloudinary");
+        // ✅ Properly delete from Cloudinary or local if blocked
+        if (process.env.USE_CLOUDINARY === "true") {
+          if (req.files.video && req.files.video[0].filename) {
+            await cloudinary.uploader.destroy(req.files.video[0].filename, { resource_type: "video" });
+          }
+          if (req.files.thumbnail && req.files.thumbnail[0].filename) {
+            await cloudinary.uploader.destroy(req.files.thumbnail[0].filename, { resource_type: "image" });
+          }
+        } else {
+          if (req.files.video) fs.unlinkSync(req.files.video[0].path);
+          if (req.files.thumbnail) fs.unlinkSync(req.files.thumbnail[0].path);
+        }
       } catch (e) {
         console.log("Cleanup error:", e.message);
       }
@@ -218,11 +229,11 @@ const uploadVideo = async (req, res) => {
     const videoFile = req.files.video[0];
     const thumbnailFile = req.files.thumbnail ? req.files.thumbnail[0] : null;
 
-    // Support both Cloudinary and Local storage
-const videoUrl = videoFile.path || `/uploads/videos/${videoFile.filename}`;
-const thumbnailUrl = thumbnailFile
-  ? (thumbnailFile.path || `/uploads/thumbnails/${thumbnailFile.filename}`)
-  : "https://picsum.photos/320/180";
+    // ✅ Support both Cloudinary and Local storage
+    const videoUrl = videoFile.path || `/uploads/videos/${videoFile.filename}`;
+    const thumbnailUrl = thumbnailFile
+      ? (thumbnailFile.path || `/uploads/thumbnails/${thumbnailFile.filename}`)
+      : "https://picsum.photos/320/180";
 
     let parsedPlans = ["free", "bronze", "silver", "gold"];
     if (allowedPlans) {
@@ -238,11 +249,7 @@ const thumbnailUrl = thumbnailFile
       }
     }
 
-    // ✅ Use duration from frontend (or default 300)
     const finalDuration = parseInt(duration) || 300;
-
-    console.log("Creating video with duration:", finalDuration, "seconds");
-    console.log("Is Short:", finalDuration <= 60 ? "YES ⚡" : "NO");
 
     const video = await Video.create({
       title,
@@ -253,9 +260,9 @@ const thumbnailUrl = thumbnailFile
       category: category || "General",
       isPremium: isPremium === "true" || isPremium === true,
       allowedPlans: parsedPlans,
-      duration: finalDuration, // ✅ Use real duration
+      duration: finalDuration,
       fileSize: videoFile.size,
-      fileName: videoFile.filename,
+      fileName: videoFile.filename, // Note: For Cloudinary, this stores the public ID (e.g. myapp/videos/...)
       moderationStatus: moderation.warning ? "flagged" : "approved",
       moderationReason: moderation.warning || "",
       isPublished: true,
@@ -294,6 +301,21 @@ const getMyVideos = async (req, res) => {
   }
 };
 
+// Helper to extract Cloudinary public ID from URL safely
+const getPublicIdFromUrl = (url) => {
+  try {
+    const parts = url.split("/upload/");
+    if (parts.length < 2) return null;
+    let publicIdWithVersion = parts[1];
+    // remove version like v12345678/ if present
+    publicIdWithVersion = publicIdWithVersion.replace(/^v\d+\//, "");
+    // remove file extension
+    const publicId = publicIdWithVersion.substring(0, publicIdWithVersion.lastIndexOf("."));
+    return publicId;
+  } catch (e) {
+    return null;
+  }
+};
 // DELETE - Delete video
 const deleteVideo = async (req, res) => {
   try {
@@ -305,39 +327,34 @@ const deleteVideo = async (req, res) => {
     }
 
     try {
-  const cloudinary = require("../config/cloudinary");
+      const cloudinary = require("../config/cloudinary");
 
-  // Delete from Cloudinary
-  if (video.videoUrl && video.videoUrl.includes("cloudinary.com")) {
-    const publicId = video.videoUrl
-      .split("/")
-      .slice(-2)
-      .join("/")
-      .split(".")[0];
-    await cloudinary.uploader.destroy(publicId, { resource_type: "video" });
-    console.log("☁️  Deleted from Cloudinary:", publicId);
-  }
-  // Delete from local
-  else if (video.videoUrl && video.videoUrl.startsWith("/uploads")) {
-    const filePath = path.join(__dirname, "..", video.videoUrl);
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-  }
+      // ✅ Delete video from Cloudinary
+      if (video.videoUrl && video.videoUrl.includes("cloudinary.com")) {
+        const publicId = getPublicIdFromUrl(video.videoUrl);
+        if (publicId) {
+          await cloudinary.uploader.destroy(publicId, { resource_type: "video" });
+          console.log("☁️ Deleted video from Cloudinary:", publicId);
+        }
+      } else if (video.videoUrl && video.videoUrl.startsWith("/uploads")) {
+        const filePath = path.join(__dirname, "..", video.videoUrl);
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      }
 
-  // Delete thumbnail
-  if (video.thumbnailUrl && video.thumbnailUrl.includes("cloudinary.com")) {
-    const publicId = video.thumbnailUrl
-      .split("/")
-      .slice(-2)
-      .join("/")
-      .split(".")[0];
-    await cloudinary.uploader.destroy(publicId);
-  } else if (video.thumbnailUrl && video.thumbnailUrl.startsWith("/uploads")) {
-    const thumbPath = path.join(__dirname, "..", video.thumbnailUrl);
-    if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath);
-  }
-} catch (err) {
-  console.log("File deletion error:", err.message);
-}
+      // ✅ Delete thumbnail from Cloudinary
+      if (video.thumbnailUrl && video.thumbnailUrl.includes("cloudinary.com")) {
+        const publicId = getPublicIdFromUrl(video.thumbnailUrl);
+        if (publicId) {
+          await cloudinary.uploader.destroy(publicId, { resource_type: "image" });
+          console.log("☁️ Deleted thumbnail from Cloudinary:", publicId);
+        }
+      } else if (video.thumbnailUrl && video.thumbnailUrl.startsWith("/uploads")) {
+        const thumbPath = path.join(__dirname, "..", video.thumbnailUrl);
+        if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath);
+      }
+    } catch (err) {
+      console.log("File deletion error:", err.message);
+    }
 
     await video.deleteOne();
     res.status(200).json({ message: "Video deleted" });
@@ -345,7 +362,6 @@ const deleteVideo = async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 };
-
 // GET - Moderation status
 const getVideoStatus = async (req, res) => {
   try {
