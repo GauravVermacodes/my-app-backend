@@ -2,8 +2,8 @@ const transporter = require("../config/nodemailer");
 
 const sendEmail = async ({ to, subject, html, attachments = [] }) => {
   try {
-    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-      console.log(`⚠️ Email skipped: ${subject}`);
+    if (!process.env.BREVO_USER || !process.env.BREVO_KEY) {
+      console.log(`⚠️ Email skipped (no Brevo credentials): ${subject}`);
       return { dev: true };
     }
 
